@@ -13,5 +13,6 @@ void Ultrasonic_IC_Callback(TIM_HandleTypeDef *htim);
 float Ultrasonic_GetDistance(void);
 uint8_t Ultrasonic_IsDistanceValid(float distance);
 float Ultrasonic_GetFilteredDistance(void);
+void delay_us(uint32_t us);
 
 #endif /* __ULTRASONIC_H */

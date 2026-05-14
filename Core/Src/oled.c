@@ -5,6 +5,7 @@
 
 #include "oled.h"
 #include "oledfont.h"
+#include "config.h"
 #include <stdio.h>
 #include <stdarg.h>
 #include <string.h>
@@ -142,11 +143,18 @@ void OLED_ShowString(uint8_t x, uint8_t y, const char *str, uint8_t size)
     }
 }
 
+static uint32_t ipow10(uint8_t n)
+{
+    uint32_t r = 1;
+    while (n--) r *= 10;
+    return r;
+}
+
 void OLED_ShowNum(uint8_t x, uint8_t y, uint32_t num, uint8_t len, uint8_t size)
 {
     uint8_t temp;
     for (uint8_t i = 0; i < len; i++) {
-        temp = (num / pow(10, len - i - 1)) % 10;
+        temp = (num / ipow10(len - i - 1)) % 10;
         if (size == 8)
             OLED_ShowChar6x8(x + (size / 2) * i, y, '0' + temp);
         else
@@ -163,7 +171,7 @@ void OLED_ShowFloat(uint8_t x, uint8_t y, float num, uint8_t intLen, uint8_t dec
     else
         OLED_ShowChar8x16(x + (size / 2) * intLen, y, '.');
 
-    uint32_t decPart = (uint32_t)((num - intPart) * pow(10, decLen));
+    uint32_t decPart = (uint32_t)((num - intPart) * (float)ipow10(decLen));
     if (size == 8)
         OLED_ShowNum(x + (size / 2) * (intLen + 1), y, decPart, decLen, size);
     else

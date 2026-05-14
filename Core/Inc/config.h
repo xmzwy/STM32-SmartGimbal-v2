@@ -10,7 +10,7 @@
 
 /* SG90舵机 PWM (TIM2_CH1) */
 #define SERVO_GPIO_PORT         GPIOA
-#define SERVO_GPIO_PIN          GPIO_PIN_0
+#define SERVO_GPIO_PIN          GPIO_PIN_3
 
 /* HC-SR04超声波 */
 #define TRIG_GPIO_PORT          GPIOB
@@ -30,9 +30,13 @@
 
 /* 按键 */
 #define BTN1_GPIO_PORT          GPIOA
-#define BTN1_GPIO_PIN           GPIO_PIN_1
+#define BTN1_GPIO_PIN           GPIO_PIN_1   /* 模式切换: FIXED/SCAN */
 #define BTN2_GPIO_PORT          GPIOA
-#define BTN2_GPIO_PIN           GPIO_PIN_2
+#define BTN2_GPIO_PIN           GPIO_PIN_2   /* 子模式切换: AUTO/MANUAL */
+#define BTN3_GPIO_PORT          GPIOA
+#define BTN3_GPIO_PIN           GPIO_PIN_4   /* 手动角度+ */
+#define BTN4_GPIO_PORT          GPIOA
+#define BTN4_GPIO_PIN           GPIO_PIN_5   /* 手动角度- */
 
 /* OLED I2C (I2C1) */
 #define OLED_I2C_SCL_PORT       GPIOB
@@ -54,8 +58,8 @@
 #define SERVO_DEFAULT_ANGLE     90      /* 默认角度 */
 #define SERVO_STEP_DELAY_MS     15      /* 逐度转动延迟 */
 
-#define SCAN_ANGLE_STEP         5       /* 扫描步进角度 */
-#define SCAN_PAUSE_MS           150     /* 每个角度停留时间 */
+#define SCAN_ANGLE_STEP         30      /* 扫描步进角度 */
+#define SCAN_PAUSE_MS           200     /* 每个角度停留时间(让舵机稳定) */
 #define SCAN_MAX_CYCLE_S        10      /* 扫描周期上限(秒) */
 
 #define OLED_I2C_ADDR           0x78    /* OLED I2C地址 */

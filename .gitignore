@@ -1,0 +1,10 @@
+Objects/
+Listings/
+DebugConfig/
+*.log
+*.uvguix.*
+*.uvoptx
+*.crf
+*.d
+*.o
+*.dep

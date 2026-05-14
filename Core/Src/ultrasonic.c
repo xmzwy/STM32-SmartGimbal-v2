@@ -22,11 +22,16 @@ static float distance_buffer[DISTANCE_FILTER_SAMPLES];
 static uint8_t buffer_index = 0;
 static uint8_t buffer_full = 0;
 
+void delay_us(volatile uint32_t us)
+{
+    uint32_t count = us * 36;
+    while (count--) { __NOP(); }
+}
+
 void Ultrasonic_Init(TIM_HandleTypeDef *htim)
 {
     tim_echo = htim;
     HAL_TIM_IC_Start_IT(htim, TIM_CHANNEL_4);
-    /* 启动后让模块稳定 */
     HAL_Delay(100);
     for (int i = 0; i < DISTANCE_FILTER_SAMPLES; i++)
         distance_buffer[i] = 0;
@@ -37,13 +42,6 @@ void Ultrasonic_Trigger(void)
     HAL_GPIO_WritePin(TRIG_GPIO_PORT, TRIG_GPIO_PIN, GPIO_PIN_SET);
     delay_us(15);
     HAL_GPIO_WritePin(TRIG_GPIO_PORT, TRIG_GPIO_PIN, GPIO_PIN_RESET);
-}
-
-void delay_us(uint32_t us)
-{
-    /* 简单软件延迟，用于触发脉冲 (72MHz下约72周期/us) */
-    uint32_t count = us * 36;
-    while (count--) { __NOP(); }
 }
 
 void Ultrasonic_IC_Callback(TIM_HandleTypeDef *htim)
@@ -67,6 +65,7 @@ void Ultrasonic_IC_Callback(TIM_HandleTypeDef *htim)
 
             /* 距离(cm) = 脉宽(us) / 58 (1us ≈ 0.017cm, 即 1cm ≈ 58us) */
             float dist = (float)pulse / 58.0f;
+            current_distance = dist;  /* 实时更新 */
 
             if ((dist >= DISTANCE_MIN_CM) && (dist <= DISTANCE_MAX_CM)) {
                 distance_valid = 1;

@@ -15,7 +15,7 @@ static volatile uint8_t current_angle = SERVO_DEFAULT_ANGLE;
 void Servo_Init(TIM_HandleTypeDef *htim)
 {
     tim_pwm = htim;
-    HAL_TIM_PWM_Start(htim, TIM_CHANNEL_1);
+    HAL_TIM_PWM_Start(htim, TIM_CHANNEL_4);
     Servo_SetAngle(SERVO_DEFAULT_ANGLE);
 }
 
@@ -24,15 +24,12 @@ void Servo_SetAngle(uint8_t angle)
     if (angle > 180) angle = 180;
 
     uint32_t pulse = 500 + (uint32_t)(angle * 2000UL / 180);
-    uint32_t arr = __HAL_TIM_GET_AUTORELOAD(tim_pwm);
-    uint32_t psc = __HAL_TIM_GET_PRESCALER(tim_pwm);
-    uint32_t clk = HAL_RCC_GetPCLK1Freq();
-    if (tim_pwm->Instance == TIM1 || tim_pwm->Instance == TIM8)
-        clk = HAL_RCC_GetPCLK2Freq();
-    uint32_t timer_clk = clk / (psc + 1);
+    uint32_t psc = tim_pwm->Instance->PSC;
+    /* TIM2在APB1上, APB1预分频不为1时定时器时钟=PCLK1*2 */
+    uint32_t timer_clk = HAL_RCC_GetPCLK1Freq() * 2 / (psc + 1);
     uint32_t ccr = (pulse * timer_clk) / 1000000UL;
 
-    __HAL_TIM_SET_COMPARE(tim_pwm, TIM_CHANNEL_1, ccr);
+    __HAL_TIM_SET_COMPARE(tim_pwm, TIM_CHANNEL_4, ccr);
     current_angle = angle;
 }
 

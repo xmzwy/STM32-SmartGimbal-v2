@@ -7,7 +7,6 @@
 
 #include "main.h"
 #include <stdio.h>
-#include <math.h>
 
 /* 外设句柄 */
 TIM_HandleTypeDef htim2;  /* 舵机PWM */
@@ -37,12 +36,10 @@ static uint32_t system_start_tick = 0;
 /* 函数声明 */
 static void System_Init(void);
 static void FixedAngle_Mode(void);
-static void Scan_Mode(void);
-static void AutoAvoid_Mode(void);
-static void Manual_Mode(void);
 static void Update_OLED(void);
 static void Check_Buttons(void);
-static uint8_t Find_Safe_Angle(float *safe_angle);
+static void Find_Safe_Angle(float *safe_angle);
+static uint8_t Scan_Step(void);
 
 /* ==================== 外设初始化 ==================== */
 
@@ -106,7 +103,7 @@ void MX_GPIO_Init(void)
     HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
 
     /* Buttons */
-    GPIO_InitStruct.Pin = BTN1_GPIO_PIN | BTN2_GPIO_PIN;
+    GPIO_InitStruct.Pin = BTN1_GPIO_PIN | BTN2_GPIO_PIN | BTN3_GPIO_PIN | BTN4_GPIO_PIN;
     GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
     GPIO_InitStruct.Pull = GPIO_PULLUP;
     HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
@@ -123,6 +120,8 @@ void MX_TIM2_Init(void)
     /* TIM2: 舵机PWM, 50Hz, PA0 (TIM2_CH1) */
     TIM_OC_InitTypeDef sConfigOC = {0};
 
+    __HAL_RCC_TIM2_CLK_ENABLE();
+
     htim2.Instance = TIM2;
     htim2.Init.Prescaler = 72 - 1;        /* 72MHz / 72 = 1MHz (1us) */
     htim2.Init.CounterMode = TIM_COUNTERMODE_UP;
@@ -135,13 +134,15 @@ void MX_TIM2_Init(void)
     sConfigOC.Pulse = 1500;               /* 初始: 90° (1500us) */
     sConfigOC.OCPolarity = TIM_OCPOLARITY_HIGH;
     sConfigOC.OCFastMode = TIM_OCFAST_DISABLE;
-    HAL_TIM_PWM_ConfigChannel(&htim2, &sConfigOC, TIM_CHANNEL_1);
+    HAL_TIM_PWM_ConfigChannel(&htim2, &sConfigOC, TIM_CHANNEL_4);
 }
 
 void MX_TIM3_Init(void)
 {
     /* TIM3: 超声波输入捕获, PB1 (TIM3_CH4) */
     TIM_IC_InitTypeDef sConfigIC = {0};
+
+    __HAL_RCC_TIM3_CLK_ENABLE();
 
     htim3.Instance = TIM3;
     htim3.Init.Prescaler = 72 - 1;        /* 1MHz (1us) */
@@ -150,6 +151,8 @@ void MX_TIM3_Init(void)
     htim3.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
     HAL_TIM_IC_Init(&htim3);
 
+	HAL_NVIC_SetPriority(TIM3_IRQn, 0, 0);
+	HAL_NVIC_EnableIRQ(TIM3_IRQn);
     sConfigIC.ICPolarity = TIM_INPUTCHANNELPOLARITY_RISING;
     sConfigIC.ICSelection = TIM_ICSELECTION_DIRECTTI;
     sConfigIC.ICPrescaler = TIM_ICPSC_DIV1;
@@ -160,6 +163,8 @@ void MX_TIM3_Init(void)
 void MX_I2C1_Init(void)
 {
     /* I2C1: OLED通信, PB6(SCL) PB7(SDA) */
+    __HAL_RCC_I2C1_CLK_ENABLE();
+
     hi2c1.Instance = I2C1;
     hi2c1.Init.ClockSpeed = 400000;       /* 400kHz fast mode */
     hi2c1.Init.DutyCycle = I2C_DUTYCYCLE_2;
@@ -203,24 +208,37 @@ static void System_Init(void)
     system_start_tick = HAL_GetTick();
 }
 
+static uint8_t scan_in_progress = 0;
+static uint8_t safe_angle_found = 0;
+static uint8_t tracking_angle = SERVO_DEFAULT_ANGLE;
+static uint8_t danger_count = 0;
+
 /* 检查按键并切换模式 */
 static void Check_Buttons(void)
 {
     Button_Scan();
 
+    /* 按键1: 切换FIXED/SCAN */
     if (Button1_IsPressed()) {
-        if (sys_mode == MODE_FIXED)
+        if (sys_mode == MODE_FIXED) {
             sys_mode = MODE_SCAN;
-        else
+            scan_in_progress = 0;
+            safe_angle_found = 0;
+        } else {
             sys_mode = MODE_FIXED;
-
+            sub_mode = SUBMODE_AUTO_AVOID;
+            safe_angle_found = 0;
+        }
         Indicator_BeepOnce(100);
         OLED_ClearLine(48, 16);
-        OLED_Printf(0, 52, "Mode:%s", sys_mode == MODE_FIXED ? "FIXED" : "SCAN");
+        OLED_Printf(0, 52, "%s/%s",
+            sys_mode == MODE_FIXED ? "FIXED" : "SCAN",
+            sub_mode == SUBMODE_AUTO_AVOID ? "AUTO" : "MANL");
         OLED_Display();
-        HAL_Delay(500);
+        HAL_Delay(300);
     }
 
+    /* 按键2: 切换AUTO_AVOID/MANUAL */
     if (Button2_IsPressed()) {
         if (sub_mode == SUBMODE_AUTO_AVOID)
             sub_mode = SUBMODE_MANUAL;
@@ -229,9 +247,36 @@ static void Check_Buttons(void)
 
         Indicator_BeepOnce(100);
         OLED_ClearLine(48, 16);
-        OLED_Printf(0, 52, "Sub:%s", sub_mode == SUBMODE_AUTO_AVOID ? "AUTO" : "MANUAL");
+        OLED_Printf(0, 52, "%s/%s",
+            sys_mode == MODE_FIXED ? "FIXED" : "SCAN",
+            sub_mode == SUBMODE_AUTO_AVOID ? "AUTO" : "MANL");
         OLED_Display();
-        HAL_Delay(500);
+        HAL_Delay(300);
+    }
+}
+
+/* 手动控制: 按键3/4调整角度 */
+static void Manual_Mode(void)
+{
+    static uint8_t manual_angle = SERVO_DEFAULT_ANGLE;
+
+    if (Button3_IsPressed()) {
+        if (manual_angle < 180) manual_angle += 5;
+        Servo_SetAngle(manual_angle);
+    }
+    if (Button4_IsPressed()) {
+        if (manual_angle >= 5) manual_angle -= 5;
+        Servo_SetAngle(manual_angle);
+    }
+
+    /* 测距+报警 */
+    Ultrasonic_Trigger();
+    HAL_Delay(60);
+    float dist = Ultrasonic_GetFilteredDistance();
+    if (dist > 0 && dist <= ALARM_DISTANCE_CM) {
+        Indicator_SetDanger();
+    } else if (dist > ALARM_DISTANCE_CM) {
+        Indicator_SetSafe();
     }
 }
 
@@ -265,131 +310,99 @@ static void FixedAngle_Mode(void)
     }
 }
 
-/* 180°扫描模式 */
-static void Scan_Mode(void)
+/* 非阻塞扫描状态 */
+static uint8_t  scan_phase = 0;
+static int16_t  scan_angle = 0;
+static uint32_t scan_tick = 0;
+static uint8_t  scan_measuring = 0;
+
+/* 完全非阻塞扫描: 0=进行中, 1=完成 */
+static uint8_t Scan_Step(void)
 {
-    scan_count = 0;
-
-    /* 0° → 180° 扫描 */
-    for (uint16_t angle = 0; angle <= 180; angle += SCAN_ANGLE_STEP) {
-        Servo_SetAngle((uint8_t)angle);
-        HAL_Delay(SCAN_PAUSE_MS);
-
-        Ultrasonic_Trigger();
-        HAL_Delay(60);
-        float dist = Ultrasonic_GetFilteredDistance();
-        scan_distances[scan_count++] = dist;
-
-        Check_Buttons();
-        if (sys_mode != MODE_SCAN) return;
+    if (!scan_in_progress) {
+        scan_in_progress = 1;
+        scan_phase = 0;
+        scan_angle = 0;
+        scan_count = 0;
+        scan_measuring = 0;
+        Servo_SetAngle(0);
+        scan_tick = HAL_GetTick();
+        return 0;
     }
 
-    /* 180° → 0° 回扫 */
-    for (int16_t angle = 180; angle >= 0; angle -= SCAN_ANGLE_STEP) {
-        Servo_SetAngle((uint8_t)angle);
-        HAL_Delay(SCAN_PAUSE_MS);
-
+    /* 等待舵机稳定 */
+    if (!scan_measuring) {
+        if (HAL_GetTick() - scan_tick < SCAN_PAUSE_MS) return 0;
+        /* 发触发脉冲 */
         Ultrasonic_Trigger();
-        HAL_Delay(60);
-        float dist = Ultrasonic_GetFilteredDistance();
-        scan_distances[(180 - angle) / SCAN_ANGLE_STEP] = dist;
-
-        Check_Buttons();
-        if (sys_mode != MODE_SCAN) return;
+        scan_tick = HAL_GetTick();
+        scan_measuring = 1;
+        return 0;
     }
 
-    /* 回中 */
-    Servo_SetAngle(SERVO_DEFAULT_ANGLE);
-}
+    /* 等待回波 (60ms) */
+    if (HAL_GetTick() - scan_tick < 60) return 0;
+    scan_measuring = 0;
 
-/* 查找最安全的角度(距离最远且 >50cm) */
-static uint8_t Find_Safe_Angle(float *safe_angle)
-{
-    float max_dist = 0;
-    int16_t best_idx = -1;
+    /* 读距离 */
+    float dist = Ultrasonic_GetFilteredDistance();
+    if (scan_phase == 0) {
+        scan_distances[scan_count] = dist;
+    } else {
+        uint8_t idx = (180 - scan_angle) / SCAN_ANGLE_STEP;
+        scan_distances[idx] = dist;
+    }
+    scan_count++;
 
-    for (uint8_t i = 0; i < SCAN_POINTS; i++) {
-        if (scan_distances[i] > max_dist && scan_distances[i] > ALARM_DISTANCE_CM) {
-            max_dist = scan_distances[i];
-            best_idx = i;
+    /* 更新指示灯 */
+    if (dist > 0 && dist <= ALARM_DISTANCE_CM)
+        Indicator_SetDanger();
+    else if (dist > ALARM_DISTANCE_CM)
+        Indicator_SetSafe();
+
+    /* 下一步 */
+    if (scan_phase == 0) {
+        scan_angle += SCAN_ANGLE_STEP;
+        if (scan_angle > 180) { scan_phase = 1; scan_angle = 180; }
+    } else {
+        scan_angle -= SCAN_ANGLE_STEP;
+        if (scan_angle < 0) {
+            Servo_SetAngle(SERVO_DEFAULT_ANGLE);
+            scan_in_progress = 0;
+            return 1;  /* 扫描完成 */
         }
     }
-
-    if (best_idx >= 0) {
-        *safe_angle = (float)(best_idx * SCAN_ANGLE_STEP);
-        return 1;
-    }
+    Servo_SetAngle((uint8_t)scan_angle);
+    scan_tick = HAL_GetTick();
     return 0;
 }
 
-/* 智能避障模式 */
-static void AutoAvoid_Mode(void)
+/* 查找最安全的角度(优先>50cm且偏离当前, 否则取最远) */
+static void Find_Safe_Angle(float *safe_angle)
 {
-    /* 持续监测当前方向 */
-    Ultrasonic_Trigger();
-    HAL_Delay(60);
-    float dist = Ultrasonic_GetFilteredDistance();
+    float best_safe = 0, best_any = 0, best_diff = 0;
+    int16_t safe_idx = -1, any_idx = -1, diff_idx = -1;
 
-    /* 当前方向安全 */
-    if (dist > ALARM_DISTANCE_CM) {
-        if (system_status != STATUS_SAFE) {
-            system_status = STATUS_SAFE;
-            Indicator_SetSafe();
+    for (uint8_t i = 0; i < SCAN_POINTS; i++) {
+        float d = scan_distances[i];
+        float ang = (float)(i * SCAN_ANGLE_STEP);
+        if (d > ALARM_DISTANCE_CM) {
+            if (d > best_safe) { best_safe = d; safe_idx = i; }
+            if (abs((int)(ang - tracking_angle)) > 30 && d > best_diff) {
+                best_diff = d; diff_idx = i;
+            }
         }
-        return;
+        if (d > best_any) { best_any = d; any_idx = i; }
     }
 
-    /* 当前方向危险, 触发避障 */
-    system_status = STATUS_DANGER;
-    Indicator_SetDanger();
-
-    /* 执行扫描寻找安全方向 */
-    Scan_Mode();
-
-    /* 分析数据, 转向安全角度 */
-    float safe_angle = SERVO_DEFAULT_ANGLE;
-    if (Find_Safe_Angle(&safe_angle)) {
-        Servo_SmoothMove((uint8_t)safe_angle);
-        system_status = STATUS_SAFE;
-        Indicator_SetSafe();
-    } else {
-        /* 所有方向都不安全, 回中 */
-        Servo_SmoothMove(SERVO_DEFAULT_ANGLE);
-    }
-}
-
-/* 手动控制模式 (按键控制角度) */
-static void Manual_Mode(void)
-{
-    static uint8_t manual_angle = SERVO_DEFAULT_ANGLE;
-
-    /* 按键1: 增加角度 */
-    if (HAL_GPIO_ReadPin(BTN1_GPIO_PORT, BTN1_GPIO_PIN) == GPIO_PIN_RESET) {
-        HAL_Delay(50);
-        if (HAL_GPIO_ReadPin(BTN1_GPIO_PORT, BTN1_GPIO_PIN) == GPIO_PIN_RESET) {
-            if (manual_angle < 180) manual_angle += 5;
-            Servo_SetAngle(manual_angle);
-        }
-    }
-
-    /* 按键2: 减少角度 */
-    if (HAL_GPIO_ReadPin(BTN2_GPIO_PORT, BTN2_GPIO_PIN) == GPIO_PIN_RESET) {
-        HAL_Delay(50);
-        if (HAL_GPIO_ReadPin(BTN2_GPIO_PORT, BTN2_GPIO_PIN) == GPIO_PIN_RESET) {
-            if (manual_angle >= 5) manual_angle -= 5;
-            Servo_SetAngle(manual_angle);
-        }
-    }
-
-    /* 依然监测距离并报警 */
-    Ultrasonic_Trigger();
-    HAL_Delay(60);
-    float dist = Ultrasonic_GetFilteredDistance();
-    if (dist > 0 && dist <= ALARM_DISTANCE_CM) {
-        Indicator_SetDanger();
-    } else if (dist > ALARM_DISTANCE_CM) {
-        Indicator_SetSafe();
-    }
+    if (diff_idx >= 0)
+        *safe_angle = (float)(diff_idx * SCAN_ANGLE_STEP);
+    else if (safe_idx >= 0)
+        *safe_angle = (float)(safe_idx * SCAN_ANGLE_STEP);
+    else if (any_idx >= 0)
+        *safe_angle = (float)(any_idx * SCAN_ANGLE_STEP);
+    else
+        *safe_angle = SERVO_DEFAULT_ANGLE;
 }
 
 /* OLED显示更新 */
@@ -397,26 +410,26 @@ static void Update_OLED(void)
 {
     uint8_t angle = Servo_GetCurrentAngle();
     float dist = Ultrasonic_GetFilteredDistance();
-    uint32_t uptime = (HAL_GetTick() - system_start_tick) / 1000;
 
     OLED_Clear();
 
-    /* 第1行: 当前角度 */
-    OLED_Printf(0, 0, "Angle: %3d deg", angle);
+    OLED_Printf(0, 0, "Angle: %3d", angle);
+    OLED_Printf(64, 0, "T:%3d", tracking_angle);
 
-    /* 第2行: 当前距离 */
     if (dist >= 2 && dist <= 400)
         OLED_Printf(0, 16, "Dist: %5.1f cm", dist);
     else
         OLED_Printf(0, 16, "Dist: ---.- cm");
 
-    /* 第3行: 系统状态 */
-    OLED_Printf(0, 32, "Status: %s", system_status == STATUS_SAFE ? "SAFE" : "DANGER");
+    OLED_Printf(0, 32, "%s %s A:%d",
+        system_status == STATUS_SAFE ? "SAFE" : "DANGER",
+        scan_in_progress ? "SCAN" : (safe_angle_found ? "HOLD" : "    "),
+        Servo_GetCurrentAngle());
 
-    /* 第4行: 系统模式 */
-    OLED_Printf(0, 52, "%s/%s",
-                sys_mode == MODE_FIXED ? "FIXED" : "SCAN",
-                sub_mode == SUBMODE_AUTO_AVOID ? "AUTO" : "MANL");
+    OLED_Printf(0, 52, "%s/%s D:%d",
+        sys_mode == MODE_FIXED ? "FIXED" : "SCAN",
+        sub_mode == SUBMODE_AUTO_AVOID ? "AUTO" : "MANL",
+        danger_count);
 
     OLED_Display();
 }
@@ -430,29 +443,89 @@ int main(void)
     /* 默认: 固定角度 + 智能避障 */
     sys_mode = MODE_FIXED;
     sub_mode = SUBMODE_AUTO_AVOID;
+
     Servo_SetAngle(SERVO_DEFAULT_ANGLE);
 
     while (1) {
         /* 按键扫描 (50ms周期, 响应<50ms) */
         Check_Buttons();
 
-        /* 每100ms更新一次距离检测 */
-        if (HAL_GetTick() - last_distance_update >= 100) {
-            last_distance_update = HAL_GetTick();
-
-            if (sub_mode == SUBMODE_MANUAL) {
+        /* 模式处理 */
+        if (sub_mode == SUBMODE_MANUAL) {
+            if (HAL_GetTick() - last_distance_update >= 150) {
+                last_distance_update = HAL_GetTick();
                 Manual_Mode();
-            } else if (sys_mode == MODE_FIXED) {
+            }
+        } else if (sys_mode == MODE_FIXED) {
+            if (HAL_GetTick() - last_distance_update >= 100) {
+                last_distance_update = HAL_GetTick();
                 FixedAngle_Mode();
-            } else if (sys_mode == MODE_SCAN) {
-                Scan_Mode();
-                /* 扫描模式下扫描完后自动避障 */
-                if (sub_mode == SUBMODE_AUTO_AVOID) {
-                    float safe_angle;
-                    if (Find_Safe_Angle(&safe_angle)) {
-                        Servo_SmoothMove((uint8_t)safe_angle);
+            }
+        } else if (sys_mode == MODE_SCAN) {
+            if (sub_mode == SUBMODE_AUTO_AVOID) {
+                /* 自动避障: 扫描→定位→监测→遇障重扫 */
+                if (!safe_angle_found) {
+                    /* 简单扫描: 0→180→90 */
+                    scan_count = 0;
+                    for (uint16_t a = 0; a <= 180; a += SCAN_ANGLE_STEP) {
+                        Servo_SetAngle((uint8_t)a);
+                        Indicator_Update();
+                        HAL_Delay(SCAN_PAUSE_MS);
+                        Ultrasonic_Trigger();
+                        HAL_Delay(60);
+                        float d = Ultrasonic_GetDistance();
+                        OLED_ClearLine(32, 8);
+                        OLED_Printf(0, 32, "Scan:%3d D:%.0f", a, d);
+                        OLED_Display();
+                        if (d > 0 && d <= ALARM_DISTANCE_CM) Indicator_SetDanger();
+                        else if (d > ALARM_DISTANCE_CM) Indicator_SetSafe();
+                        scan_distances[scan_count++] = d;
+                    }
+                    for (int16_t a = 180; a >= 0; a -= SCAN_ANGLE_STEP) {
+                        Servo_SetAngle((uint8_t)a);
+                        Indicator_Update();
+                        HAL_Delay(SCAN_PAUSE_MS);
+                        Ultrasonic_Trigger();
+                        HAL_Delay(60);
+                        float d = Ultrasonic_GetFilteredDistance();
+                        OLED_ClearLine(32, 8);
+                        OLED_Printf(0, 32, "Scan:%3d D:%.0f", a, d);
+                        OLED_Display();
+                        if (d > 0 && d <= ALARM_DISTANCE_CM) Indicator_SetDanger();
+                        else if (d > ALARM_DISTANCE_CM) Indicator_SetSafe();
+                        scan_distances[(180-a)/SCAN_ANGLE_STEP] = d;
+                    }
+                    float best;
+                    Find_Safe_Angle(&best);
+                    tracking_angle = (uint8_t)best;
+                    Servo_SetAngle(tracking_angle);
+                    safe_angle_found = 1;
+                    danger_count = 0;
+                }
+                /* 监测当前方向 */
+                Servo_SetAngle(tracking_angle);
+                if (HAL_GetTick() - last_distance_update >= 200) {
+                    last_distance_update = HAL_GetTick();
+                    Ultrasonic_Trigger();
+                    HAL_Delay(60);
+                    float dist = Ultrasonic_GetFilteredDistance();
+                    if (dist > 0 && dist <= ALARM_DISTANCE_CM) {
+                        Indicator_SetDanger();
+                        if (danger_count < 20) danger_count++;
+                    } else if (dist > ALARM_DISTANCE_CM) {
+                        Indicator_SetSafe();
+                        if (danger_count > 0) danger_count--;
+                    }
+                    /* 危险计数达阈值→重扫 */
+                    if (danger_count >= 10) {
+                        safe_angle_found = 0;
+                        scan_in_progress = 0;
+                        danger_count = 0;
                     }
                 }
+            } else {
+                /* SCAN+MANUAL理论上不应出现, 退回FIXED */
+                sys_mode = MODE_FIXED;
             }
         }
 
@@ -478,13 +551,4 @@ void HAL_TIM_IC_CaptureCallback(TIM_HandleTypeDef *htim)
     if (htim->Instance == TIM3) {
         Ultrasonic_IC_Callback(htim);
     }
-}
-
-/* 毫秒延时回调 */
-void HAL_Delay(uint32_t Delay)
-{
-    uint32_t tickstart = HAL_GetTick();
-    uint32_t wait = Delay;
-    if (wait < HAL_MAX_DELAY) wait += 1;
-    while ((HAL_GetTick() - tickstart) < wait) { }
 }

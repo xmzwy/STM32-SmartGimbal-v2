@@ -1,7 +1,3 @@
-/**
- * button.h - 按键驱动（消抖、模式切换）
- */
-
 #ifndef __BUTTON_H
 #define __BUTTON_H
 
@@ -12,5 +8,7 @@ void Button_Init(void);
 void Button_Scan(void);
 uint8_t Button1_IsPressed(void);
 uint8_t Button2_IsPressed(void);
+uint8_t Button3_IsPressed(void);
+uint8_t Button4_IsPressed(void);
 
-#endif /* __BUTTON_H */
+#endif
