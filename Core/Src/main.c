@@ -209,7 +209,6 @@ static void System_Init(void)
     UART_Printf("USART1 115200-8N1 ready\r\n\r\n");
 }
 
-static uint8_t scan_in_progress = 0;
 static uint8_t safe_angle_found = 0;
 static uint8_t tracking_angle = SERVO_DEFAULT_ANGLE;
 static uint8_t danger_count = 0;
@@ -228,7 +227,6 @@ static void Check_Buttons(void)
     if (Button1_IsPressed()) {
         if (sys_mode == MODE_FIXED) {
             sys_mode = MODE_SCAN;
-            scan_in_progress = 0;
             safe_angle_found = 0;
             cs_need_init = 1;
         } else {
@@ -542,7 +540,6 @@ int main(void)
                     /* 危险计数达阈值→重扫 */
                     if (danger_count >= 10) {
                         safe_angle_found = 0;
-                        scan_in_progress = 0;
                         danger_count = 0;
                     }
                 }
