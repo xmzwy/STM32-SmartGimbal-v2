@@ -10,7 +10,6 @@
 #include "ultrasonic.h"
 #include "config.h"
 
-static TIM_HandleTypeDef *tim_echo;
 static volatile uint32_t ic_val1 = 0;
 static volatile uint32_t ic_val2 = 0;
 static volatile uint8_t ic_captured = 0;
@@ -30,7 +29,6 @@ void delay_us(volatile uint32_t us)
 
 void Ultrasonic_Init(TIM_HandleTypeDef *htim)
 {
-    tim_echo = htim;
     HAL_TIM_IC_Start_IT(htim, TIM_CHANNEL_4);
     HAL_Delay(100);
     for (int i = 0; i < DISTANCE_FILTER_SAMPLES; i++)

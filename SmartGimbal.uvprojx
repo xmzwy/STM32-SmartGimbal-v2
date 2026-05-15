@@ -415,6 +415,11 @@
               <FilePath>.\Core\Src\button.c</FilePath>
             </File>
             <File>
+              <FileName>uart.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\Core\Src\uart.c</FilePath>
+            </File>
+            <File>
               <FileName>stm32f1xx_it.c</FileName>
               <FileType>1</FileType>
               <FilePath>.\Core\Src\stm32f1xx_it.c</FilePath>

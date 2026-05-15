@@ -12,6 +12,7 @@
 #include "oled.h"
 #include "indicator.h"
 #include "button.h"
+#include "uart.h"
 
 void SystemClock_Config(void);
 void MX_GPIO_Init(void);

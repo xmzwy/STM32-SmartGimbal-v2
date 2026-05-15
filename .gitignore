@@ -8,3 +8,6 @@ DebugConfig/
 *.d
 *.o
 *.dep
+node_modules/
+*.js
+*.ps1

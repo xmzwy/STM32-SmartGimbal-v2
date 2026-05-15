@@ -23,12 +23,6 @@ static void OLED_WriteCmd(uint8_t cmd)
     HAL_I2C_Master_Transmit(oled_i2c, OLED_I2C_ADDR, buf, 2, 10);
 }
 
-static void OLED_WriteData(uint8_t data)
-{
-    uint8_t buf[2] = {OLED_DATA, data};
-    HAL_I2C_Master_Transmit(oled_i2c, OLED_I2C_ADDR, buf, 2, 10);
-}
-
 void OLED_Init(I2C_HandleTypeDef *hi2c)
 {
     oled_i2c = hi2c;
