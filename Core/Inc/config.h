@@ -58,7 +58,7 @@
 #define SERVO_DEFAULT_ANGLE     90      /* 默认角度 */
 #define SERVO_STEP_DELAY_MS     15      /* 逐度转动延迟 */
 
-#define SCAN_ANGLE_STEP         30      /* 扫描步进角度 */
+#define SCAN_ANGLE_STEP         15      /* 扫描步进角度 */
 #define SCAN_PAUSE_MS           200     /* 每个角度停留时间(让舵机稳定) */
 #define SCAN_MAX_CYCLE_S        10      /* 扫描周期上限(秒) */
 
